@@ -26,7 +26,8 @@ export const createCourse = async (req, res) => {
   }
 
   try {
-    const existingCourse = await Course.findOne({ name: new RegExp(`^${name.trim()}$`, 'i') });
+    const escapedName = name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existingCourse = await Course.findOne({ name: new RegExp(`^${escapedName}$`, 'i') });
     if (existingCourse) {
       if (duration) existingCourse.duration = duration;
       if (fee !== undefined) existingCourse.fee = parseFloat(fee);

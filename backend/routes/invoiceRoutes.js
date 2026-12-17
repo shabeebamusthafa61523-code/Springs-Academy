@@ -9,7 +9,7 @@ router.route('/')
   .post(protect, authorize('Super Admin', 'Admin'), createInvoice);
 
 router.route('/pay')
-  .post(protect, recordFeePayment);
+  .post(protect, authorize('Super Admin', 'Admin'), recordFeePayment);
 
 router.route('/:invoiceId')
   .put(protect, authorize('Super Admin', 'Admin'), updateInvoiceStatus)

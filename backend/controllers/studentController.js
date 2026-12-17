@@ -118,12 +118,32 @@ export const getStudents = async (req, res) => {
     if (req.user && req.user.role !== 'Super Admin') {
       query.isConfidentialFee = { $ne: true };
     }
-    const students = await Student.find(query);
+    const students = await Student.find(query).lean();
+    const studentIds = students.flatMap(s => [s._id, String(s._id)]);
+
+    const [allLedgers, allInvoices] = await Promise.all([
+      FeeLedger.find({ studentId: { $in: studentIds } }).lean(),
+      Invoice.find({ studentId: { $in: studentIds } }).lean()
+    ]);
+
+    const ledgerByStudentId = new Map();
+    for (const l of allLedgers) {
+      ledgerByStudentId.set(String(l.studentId), l);
+    }
+
+    const invoicesByStudentId = new Map();
+    for (const inv of allInvoices) {
+      const key = String(inv.studentId);
+      if (!invoicesByStudentId.has(key)) invoicesByStudentId.set(key, []);
+      invoicesByStudentId.get(key).push(inv);
+    }
+
     const studentsWithLedger = [];
 
     for (const student of students) {
-      let ledger = await FeeLedger.findOne({ studentId: student._id });
-      const invoices = await Invoice.find({ studentId: student._id });
+      const sid = String(student._id);
+      const ledger = ledgerByStudentId.get(sid);
+      const invoices = invoicesByStudentId.get(sid) || [];
       
       const paidInvoices = invoices.filter(inv => inv.status === 'Paid');
       const paidInvoiceIds = new Set(paidInvoices.map(i => String(i._id)));
@@ -138,16 +158,6 @@ export const getStudents = async (req, res) => {
       const balanceDue = Math.max(0, totalPkg - totalPaid);
       const paymentStatus = balanceDue === 0 && totalPkg > 0 ? 'Fully Paid' : totalPaid > 0 ? 'Partially Paid' : 'Unpaid';
 
-      // Keep FeeLedger document synchronized with sum of payment logs
-      if (ledger) {
-        if (ledger.amountPaid !== totalPaid || ledger.balanceDue !== balanceDue || ledger.paymentStatus !== paymentStatus) {
-          ledger.amountPaid = totalPaid;
-          ledger.balanceDue = balanceDue;
-          ledger.paymentStatus = paymentStatus;
-          await ledger.save();
-        }
-      }
-
       const ledgerObj = {
         totalPackageAmount: totalPkg,
         amountPaid: totalPaid,
@@ -156,7 +166,7 @@ export const getStudents = async (req, res) => {
       };
 
       studentsWithLedger.push({
-        ...student.toObject(),
+        ...student,
         ledger: ledgerObj,
         invoices
       });
@@ -285,9 +295,13 @@ export const updateStudent = async (req, res) => {
 export const deleteStudent = async (req, res) => {
   const { id } = req.params;
   try {
+    const idStr = String(id);
+    const idObj = mongoose.Types.ObjectId.isValid(idStr) ? new mongoose.Types.ObjectId(idStr) : null;
+    const queryIdFilter = idObj ? { $in: [idStr, idObj] } : idStr;
+
     await Student.findByIdAndDelete(id);
-    await FeeLedger.deleteMany({ studentId: id });
-    await Invoice.deleteMany({ studentId: id });
+    await FeeLedger.deleteMany({ studentId: queryIdFilter });
+    await Invoice.deleteMany({ studentId: queryIdFilter });
     res.json({ message: 'Student and related records deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });

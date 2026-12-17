@@ -37,10 +37,10 @@ export const registerUser = async (req, res) => {
       email: userEmail,
       phoneNumber: phoneNumber ? phoneNumber.trim() : '',
       password: password || 'password123',
-      role: role || 'Super Admin',
-      department: department || (role === 'Super Admin' ? 'Executive' : 'Finance & HR'),
-      designation: designation || (role === 'Super Admin' ? 'Academy Director' : 'Accounts Manager'),
-      salary: salary || (role === 'Super Admin' ? 120000 : 60000)
+      role: 'Employee',
+      department: department || 'Academic',
+      designation: designation || 'Staff',
+      salary: salary || 0
     });
 
     console.log(`✓ MongoDB Atlas: Successfully registered new user [${user.email}] (${user.role})!`);

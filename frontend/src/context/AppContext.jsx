@@ -75,9 +75,12 @@ export const AppProvider = ({ children }) => {
       return base64String;
     }
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (currentUser?.token) headers['Authorization'] = `Bearer ${currentUser.token}`;
+
       const res = await fetch(`${API_URL}/api/upload`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ image: base64String, folder })
       });
       const data = await res.json();
@@ -93,10 +96,18 @@ export const AppProvider = ({ children }) => {
   // Fetch Live Data directly from MongoDB Atlas backend API concurrently on load and session changes
   const fetchAtlasData = useCallback(async () => {
     try {
-      // Fetch public endpoints (courses, extra-incomes)
-      const [courseRes, incomeRes] = await Promise.all([
-        fetch(`${API_URL}/api/courses`).catch(() => null),
-        fetch(`${API_URL}/api/extra-incomes`).catch(() => null)
+      // Only fetch protected data if user is logged in with a valid token
+      if (!currentUser?.token) return;
+
+      const headers = { 'Authorization': `Bearer ${currentUser.token}` };
+
+      // Execute protected MongoDB Atlas fetches concurrently in parallel
+      const [courseRes, incomeRes, studentRes, empRes, expRes] = await Promise.all([
+        fetch(`${API_URL}/api/courses`, { headers }).catch(() => null),
+        fetch(`${API_URL}/api/extra-incomes`, { headers }).catch(() => null),
+        fetch(`${API_URL}/api/students`, { headers }).catch(() => null),
+        fetch(`${API_URL}/api/admin/employees`, { headers }).catch(() => null),
+        fetch(`${API_URL}/api/admin/expenses`, { headers }).catch(() => null)
       ]);
 
       if (courseRes && courseRes.ok) {
@@ -115,37 +126,12 @@ export const AppProvider = ({ children }) => {
         }
       }
 
-      // Only fetch protected data if user is logged in with a valid token
-      if (!currentUser?.token) return;
-
-      const headers = { 'Authorization': `Bearer ${currentUser.token}` };
-
-      // Execute protected MongoDB Atlas fetches concurrently in parallel
-      const [invoiceRes, studentRes, empRes, expRes] = await Promise.all([
-        fetch(`${API_URL}/api/invoices`, { headers }).catch(() => null),
-        fetch(`${API_URL}/api/students`, { headers }).catch(() => null),
-        fetch(`${API_URL}/api/admin/employees`, { headers }).catch(() => null),
-        fetch(`${API_URL}/api/admin/expenses`, { headers }).catch(() => null)
-      ]);
-
-      let atlasInvoices = [];
-      if (invoiceRes && invoiceRes.ok) {
-        const invData = await invoiceRes.json();
-        if (Array.isArray(invData)) atlasInvoices = invData;
-      }
-
       if (studentRes && studentRes.ok) {
         const studentData = await studentRes.json();
         if (Array.isArray(studentData)) {
           const formatted = studentData.map(s => {
-            const studentAtlasInvoices = atlasInvoices.filter(inv => {
-              const invStudentId = typeof inv.studentId === 'object' ? inv.studentId?._id : inv.studentId;
-              return String(invStudentId) === String(s._id);
-            });
-
-            const allStudentInvoices = [...(s.invoices || []), ...studentAtlasInvoices];
             const uniqueInvoices = Array.from(
-              new Map(allStudentInvoices.map(i => [String(i._id), i])).values()
+              new Map((s.invoices || []).map(i => [String(i._id), i])).values()
             );
 
             const paidInvoicesSum = uniqueInvoices
@@ -547,65 +533,25 @@ export const AppProvider = ({ children }) => {
       if (res.ok) {
         const data = await res.json();
 
-        // Re-fetch fresh data from Atlas so all views auto-refresh
-        try {
-          const authHeaders = currentUser?.token ? { 'Authorization': `Bearer ${currentUser.token}` } : {};
+        // Update only the affected student in state using the API response
+        setStudents(prev => prev.map(s => {
+          if (String(s._id) !== String(studentId)) return s;
+          const updatedInvoices = Array.isArray(data.invoices) ? data.invoices : (s.invoices || []);
+          const updatedPayments = data.student?.payments || s.payments || [];
+          const updatedLedger = data.ledger ? {
+            totalPackageAmount: data.ledger.totalPackageAmount,
+            amountPaid: data.ledger.amountPaid,
+            balanceDue: data.ledger.balanceDue,
+            paymentStatus: data.ledger.paymentStatus
+          } : s.ledger;
 
-          const [invoiceRes, studentRes] = await Promise.all([
-            fetch(`${API_URL}/api/invoices`, { headers: authHeaders }).catch(() => null),
-            fetch(`${API_URL}/api/students`, { headers: authHeaders }).catch(() => null)
-          ]);
-
-          let atlasInvoices = [];
-          if (invoiceRes && invoiceRes.ok) {
-            const invData = await invoiceRes.json();
-            if (Array.isArray(invData)) atlasInvoices = invData;
-          }
-
-          if (studentRes && studentRes.ok) {
-            const studentData = await studentRes.json();
-            if (Array.isArray(studentData)) {
-              const formatted = studentData.map(s => {
-                const studentAtlasInvoices = atlasInvoices.filter(inv => {
-                  const invStudentId = typeof inv.studentId === 'object' ? inv.studentId?._id : inv.studentId;
-                  return String(invStudentId) === String(s._id);
-                });
-
-                const allStudentInvoices = [...(s.invoices || []), ...studentAtlasInvoices];
-                const uniqueInvoices = Array.from(
-                  new Map(allStudentInvoices.map(i => [String(i._id), i])).values()
-                );
-
-                const paidInvoicesSum = uniqueInvoices
-                  .filter(inv => inv.status === 'Paid')
-                  .reduce((sum, inv) => sum + inv.amount, 0);
-
-                const paidInvoiceIds = new Set(uniqueInvoices.filter(inv => inv.status === 'Paid').map(i => String(i._id)));
-                const standalonePaymentsSum = (s.payments || [])
-                  .filter(p => !p.invoiceId || !paidInvoiceIds.has(String(p.invoiceId)))
-                  .reduce((sum, p) => sum + (p.amount || 0), 0);
-                const totalPaid = paidInvoicesSum + standalonePaymentsSum;
-                const totalPkg = s.ledger?.totalPackageAmount ?? 45000;
-                const balanceDue = Math.max(0, totalPkg - totalPaid);
-                const paymentStatus = balanceDue === 0 && totalPkg > 0 ? 'Fully Paid' : totalPaid > 0 ? 'Partially Paid' : 'Unpaid';
-
-                return {
-                  ...s,
-                  invoices: uniqueInvoices,
-                  ledger: {
-                    totalPackageAmount: totalPkg,
-                    amountPaid: totalPaid,
-                    balanceDue,
-                    paymentStatus
-                  }
-                };
-              });
-              setStudents(formatted);
-            }
-          }
-        } catch (refreshErr) {
-          console.warn("Auto-refresh after payment warning:", refreshErr);
-        }
+          return {
+            ...s,
+            payments: updatedPayments,
+            invoices: updatedInvoices,
+            ledger: updatedLedger
+          };
+        }));
 
         return data;
       }
@@ -698,8 +644,24 @@ export const AppProvider = ({ children }) => {
 
       if (res.ok) {
         const data = await res.json();
-        // Immediately re-fetch fresh data from Atlas so fee collection & ledgers auto-refresh
-        await fetchAtlasData();
+        if (data && data.ledger) {
+          setStudents(prev => prev.map(s => {
+            if (String(s._id) !== String(studentId)) return s;
+            return {
+              ...s,
+              payments: data.student?.payments || (s.payments || []).filter(p => String(p._id) !== String(paymentId) && (!p.invoiceId || String(p.invoiceId) !== String(paymentId))),
+              invoices: Array.isArray(data.invoices) ? data.invoices : (s.invoices || []),
+              ledger: {
+                totalPackageAmount: data.ledger.totalPackageAmount,
+                amountPaid: data.ledger.amountPaid,
+                balanceDue: data.ledger.balanceDue,
+                paymentStatus: data.ledger.paymentStatus
+              }
+            };
+          }));
+        } else {
+          await fetchAtlasData();
+        }
         return data;
       }
     } catch (err) {
@@ -1002,9 +964,12 @@ export const AppProvider = ({ children }) => {
         };
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (currentUser?.token) headers['Authorization'] = `Bearer ${currentUser.token}`;
+
       const res = await fetch(`${API_URL}/api/courses`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload)
       });
       if (res.ok) {
@@ -1019,9 +984,12 @@ export const AppProvider = ({ children }) => {
 
   const editCourse = async (courseId, updatedData) => {
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (currentUser?.token) headers['Authorization'] = `Bearer ${currentUser.token}`;
+
       await fetch(`${API_URL}/api/courses/${courseId}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(updatedData)
       });
     } catch (err) {
@@ -1039,8 +1007,12 @@ export const AppProvider = ({ children }) => {
 
   const deleteCourse = async (courseId) => {
     try {
+      const headers = {};
+      if (currentUser?.token) headers['Authorization'] = `Bearer ${currentUser.token}`;
+
       await fetch(`${API_URL}/api/courses/${courseId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers
       });
     } catch (err) {
       console.warn("MongoDB Atlas course delete warning:", err);
@@ -1062,9 +1034,12 @@ export const AppProvider = ({ children }) => {
     };
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (currentUser?.token) headers['Authorization'] = `Bearer ${currentUser.token}`;
+
       const res = await fetch(`${API_URL}/api/extra-incomes`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload)
       });
       if (res.ok) {
@@ -1079,8 +1054,12 @@ export const AppProvider = ({ children }) => {
 
   const deleteExtraIncome = async (incomeId) => {
     try {
+      const headers = {};
+      if (currentUser?.token) headers['Authorization'] = `Bearer ${currentUser.token}`;
+
       await fetch(`${API_URL}/api/extra-incomes/${incomeId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers
       });
     } catch (err) {
       console.warn("MongoDB Atlas extra income delete warning:", err);

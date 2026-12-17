@@ -42,5 +42,7 @@ const invoiceSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
+invoiceSchema.index({ studentId: 1, status: 1 });
+
 const Invoice = mongoose.model('Invoice', invoiceSchema);
 export default Invoice;
