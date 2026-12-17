@@ -29,11 +29,14 @@ export const updateInvoiceStatus = async (req, res) => {
     await invoice.save();
 
     // Recalculate Student Fees Ledger
-    const studentId = invoice.studentId;
-    const paidInvoices = await Invoice.find({ studentId, status: 'Paid' });
+    const studentIdStr = String(invoice.studentId);
+    const studentIdObj = mongoose.Types.ObjectId.isValid(studentIdStr) ? new mongoose.Types.ObjectId(studentIdStr) : null;
+    const queryIdFilter = studentIdObj ? { $in: [studentIdStr, studentIdObj] } : studentIdStr;
+
+    const paidInvoices = await Invoice.find({ studentId: queryIdFilter, status: 'Paid' });
     const totalPaid = paidInvoices.reduce((sum, inv) => sum + inv.amount, 0);
 
-    const ledger = await FeeLedger.findOne({ studentId });
+    const ledger = await FeeLedger.findOne({ studentId: queryIdFilter });
     if (ledger) {
       ledger.amountPaid = totalPaid;
       ledger.balanceDue = Math.max(0, ledger.totalPackageAmount - totalPaid);

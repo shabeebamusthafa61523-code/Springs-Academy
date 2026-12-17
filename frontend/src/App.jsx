@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from './context/AppContext';
 import jsPDF from 'jspdf';
 import logo from './assets/logo.png';
@@ -63,6 +63,47 @@ const formatDateDDMMYYYY = (dateInput) => {
   return str;
 };
 
+const paginateList = (items, page, pageSize) => {
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  return {
+    paginatedItems: items.slice(startIndex, startIndex + pageSize),
+    safePage,
+    totalPages,
+    startItem: startIndex + 1,
+    endItem: Math.min(startIndex + pageSize, items.length)
+  };
+};
+
+const PaginationControls = ({ totalItems, pageSize, safePage, totalPages, startItem, endItem, onPageChange, label = 'items', className = '' }) => {
+  if (totalItems <= pageSize) return null;
+  return (
+    <div className={`flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800/80 text-xs text-slate-400 ${className}`}>
+      <span>
+        Showing {startItem}–{endItem} of {totalItems} {label}
+      </span>
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+          disabled={safePage === 1}
+          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Previous
+        </button>
+        <span className="font-mono text-slate-300">Page {safePage} / {totalPages}</span>
+        <button
+          onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
+          disabled={safePage === totalPages}
+          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export default function App() {
   const { 
     currentUser, 
@@ -95,7 +136,10 @@ export default function App() {
     getStats 
   } = useApp();
 
-  const visibleStudents = currentUser?.role === 'Super Admin' ? students : students.filter(s => !s.isConfidentialFee);
+  const visibleStudents = useMemo(
+    () => (currentUser?.role === 'Super Admin' ? students : students.filter(s => !s.isConfidentialFee)),
+    [currentUser?.role, students]
+  );
 
   const [theme, setTheme] = useState('light');
 
@@ -190,9 +234,30 @@ export default function App() {
   const [invoiceScheduleEndDate, setInvoiceScheduleEndDate] = useState('');
   const [invoiceScheduleStatusFilter, setInvoiceScheduleStatusFilter] = useState('All');
   const [invoiceScheduleSortOrder, setInvoiceScheduleSortOrder] = useState('desc');
+  const [masterInvoicesPage, setMasterInvoicesPage] = useState(1);
+  const [dashboardStudentsPage, setDashboardStudentsPage] = useState(1);
+  const [studentsPage, setStudentsPage] = useState(1);
+  const [invoicesPage, setInvoicesPage] = useState(1);
+  const [officeStaffPage, setOfficeStaffPage] = useState(1);
+  const [officeExpensesPage, setOfficeExpensesPage] = useState(1);
+  const [coursesPage, setCoursesPage] = useState(1);
+  const [claimsPage, setClaimsPage] = useState(1);
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [studentSortOrder, setStudentSortOrder] = useState('newest');
   const [feeCollectionSort, setFeeCollectionSort] = useState('date-desc');
+  const [feeCollectionPage, setFeeCollectionPage] = useState(1);
+
+  useEffect(() => {
+    setMasterInvoicesPage(1);
+  }, [invoiceScheduleStartDate, invoiceScheduleEndDate, invoiceScheduleSortOrder]);
+
+  useEffect(() => {
+    setStudentsPage(1);
+  }, [studentSearchQuery, studentSortOrder]);
+
+  useEffect(() => {
+    setInvoicesPage(1);
+  }, [paymentStartDate, paymentEndDate, paymentSortOrder]);
   const [feeCollectionSearch, setFeeCollectionSearch] = useState('');
   const [feeCollectionDate, setFeeCollectionDate] = useState('');
   const [feeCollectionViewMode, setFeeCollectionViewMode] = useState('grid');
@@ -909,7 +974,7 @@ export default function App() {
     doc.setTextColor(148, 163, 184);
     doc.text("Master Invoices & Payment Schedule Report", 15, 27);
     const dateRangeStr = (invoiceScheduleStartDate || invoiceScheduleEndDate) 
-      ? `Date Range: ${formatDateDDMMYYYY(invoiceScheduleStartDate) || 'Start'} to ${formatDateDDMMYYYY(invoiceScheduleEndDate) || 'Present'}` 
+      ? `Date Range: ${invoiceScheduleStartDate ? formatDateDDMMYYYY(invoiceScheduleStartDate) : 'Start'} to ${invoiceScheduleEndDate ? formatDateDDMMYYYY(invoiceScheduleEndDate) : 'Present'}` 
       : `Generated: ${formatDateDDMMYYYY(new Date())}`;
     doc.setFontSize(9.5);
     doc.text(`${dateRangeStr}  |  Total Invoices: ${(invoicesList || []).length}`, 15, 33);
@@ -2057,7 +2122,9 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody>
-                          {visibleStudents.map((student) => (
+                          {(() => {
+                            const dashPg = paginateList(visibleStudents, dashboardStudentsPage, 20);
+                            return dashPg.paginatedItems.map((student) => (
                             <tr
                               key={student._id}
                               className="border-b border-slate-900 hover:bg-slate-900/50 cursor-pointer transition-colors"
@@ -2117,10 +2184,19 @@ export default function App() {
                                 )}
                               </td>
                             </tr>
-                          ))}
+                          ));
+                          })()}
                         </tbody>
                       </table>
                     </div>
+                    <PaginationControls
+                      totalItems={visibleStudents.length}
+                      pageSize={20}
+                      {...paginateList(visibleStudents, dashboardStudentsPage, 20)}
+                      onPageChange={setDashboardStudentsPage}
+                      label="students"
+                      className="px-4 pb-4"
+                    />
                   </div>
                 )}
 
@@ -2248,7 +2324,7 @@ export default function App() {
                             <td colSpan={7} className="py-12 text-center text-slate-500 text-xs">No students found matching search.</td>
                           </tr>
                         ) : (
-                          filteredStudents.map((student) => {
+                          paginateList(filteredStudents, studentsPage, 25).paginatedItems.map((student) => {
                             const isExpanded = expandedStudentId === student._id;
                             return (
                               <React.Fragment key={student._id}>
@@ -2518,6 +2594,13 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
+                  <PaginationControls
+                    totalItems={filteredStudents.length}
+                    pageSize={25}
+                    {...paginateList(filteredStudents, studentsPage, 25)}
+                    onPageChange={setStudentsPage}
+                    label="students"
+                  />
                 </div>
 
               </div>
@@ -2619,8 +2702,9 @@ export default function App() {
                         No payments recorded yet.
                       </div>
                     ) : (
+                      <>
                       <div className="space-y-4">
-                        {sortedPaymentsReport.map(pay => (
+                        {paginateList(sortedPaymentsReport, invoicesPage, 25).paginatedItems.map(pay => (
                           <div 
                             key={pay._id} 
                             onClick={() => {
@@ -2677,6 +2761,15 @@ export default function App() {
                           </div>
                         ))}
                       </div>
+                      <PaginationControls
+                        totalItems={sortedPaymentsReport.length}
+                        pageSize={25}
+                        {...paginateList(sortedPaymentsReport, invoicesPage, 25)}
+                        onPageChange={setInvoicesPage}
+                        label="transactions"
+                        className="mt-4"
+                      />
+                      </>
                     )}
                   </div>
 
@@ -2754,6 +2847,13 @@ export default function App() {
             });
 
             const totalPaidAmount = sortedMasterInvoices.reduce((sum, inv) => sum + (inv.amount || 0), 0);
+            const MASTER_PAGE_SIZE = 50;
+            const totalMasterPages = Math.max(1, Math.ceil(sortedMasterInvoices.length / MASTER_PAGE_SIZE));
+            const safeMasterPage = Math.min(masterInvoicesPage, totalMasterPages);
+            const paginatedMasterInvoices = sortedMasterInvoices.slice(
+              (safeMasterPage - 1) * MASTER_PAGE_SIZE,
+              safeMasterPage * MASTER_PAGE_SIZE
+            );
 
             return (
               <div className="space-y-6">
@@ -2860,14 +2960,14 @@ export default function App() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/60">
-                        {sortedMasterInvoices.length === 0 ? (
+                        {paginatedMasterInvoices.length === 0 ? (
                           <tr>
                             <td colSpan="7" className="text-center py-6 text-slate-500">No paid receipt logs match the selected date filters.</td>
                           </tr>
                         ) : (
-                          sortedMasterInvoices.map((inv, idx) => (
+                          paginatedMasterInvoices.map((inv, idx) => (
                             <tr key={inv._id || idx} className="hover:bg-slate-900/50 transition-colors">
-                              <td className="px-4 py-3 font-mono text-slate-400">{idx + 1}</td>
+                              <td className="px-4 py-3 font-mono text-slate-400">{(safeMasterPage - 1) * MASTER_PAGE_SIZE + idx + 1}</td>
                               <td className="px-4 py-3 font-mono text-slate-300">{formatDateDDMMYYYY(inv.date || (inv.paidOn ? String(inv.paidOn).split('T')[0] : (inv.dueDate || '')))}</td>
                               <td className="px-4 py-3 font-medium text-white">{inv.studentName} <span className="text-[10px] text-slate-500 font-mono">({inv.studentRoll})</span></td>
                               <td className="px-4 py-3 text-slate-300">{inv.courseName || inv.studentObj?.courseName || 'N/A'}</td>
@@ -2900,6 +3000,31 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
+
+                  {sortedMasterInvoices.length > MASTER_PAGE_SIZE && (
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4 pt-4 border-t border-slate-800/80 text-xs text-slate-400">
+                      <span>
+                        Showing {(safeMasterPage - 1) * MASTER_PAGE_SIZE + 1}–{Math.min(safeMasterPage * MASTER_PAGE_SIZE, sortedMasterInvoices.length)} of {sortedMasterInvoices.length} receipts
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setMasterInvoicesPage(p => Math.max(1, p - 1))}
+                          disabled={safeMasterPage === 1}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Previous
+                        </button>
+                        <span className="font-mono text-slate-300">Page {safeMasterPage} / {totalMasterPages}</span>
+                        <button
+                          onClick={() => setMasterInvoicesPage(p => Math.min(totalMasterPages, p + 1))}
+                          disabled={safeMasterPage === totalMasterPages}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -2967,6 +3092,14 @@ export default function App() {
               }
               return 0;
             });
+
+            const FEE_PAGE_SIZE = 24;
+            const totalFeePages = Math.max(1, Math.ceil(filteredFeeStudents.length / FEE_PAGE_SIZE));
+            const safeFeePage = Math.min(feeCollectionPage, totalFeePages);
+            const paginatedFeeStudents = filteredFeeStudents.slice(
+              (safeFeePage - 1) * FEE_PAGE_SIZE,
+              safeFeePage * FEE_PAGE_SIZE
+            );
 
             return (
               <div className="space-y-6">
@@ -3072,7 +3205,7 @@ export default function App() {
                 ) : feeCollectionViewMode === 'grid' ? (
                   /* GRID VIEW */
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {filteredFeeStudents.map(student => (
+                    {paginatedFeeStudents.map(student => (
                       <div key={student._id} className="bg-slate-900/40 p-5 rounded-2xl border border-slate-800 hover:border-emerald-500/30 transition-all flex flex-col justify-between h-full">
                         
                         <div>
@@ -3217,7 +3350,7 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/60">
-                          {filteredFeeStudents.map(student => (
+                          {paginatedFeeStudents.map(student => (
                             <tr key={student._id} className="hover:bg-slate-900/40 transition-colors">
                               <td className="py-3.5 px-4">
                                 <div className="flex items-center gap-3">
@@ -3294,6 +3427,31 @@ export default function App() {
                   </div>
                 )}
 
+                {filteredFeeStudents.length > FEE_PAGE_SIZE && (
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800/80 text-xs text-slate-400">
+                    <span>
+                      Showing {(safeFeePage - 1) * FEE_PAGE_SIZE + 1}–{Math.min(safeFeePage * FEE_PAGE_SIZE, filteredFeeStudents.length)} of {filteredFeeStudents.length} students
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setFeeCollectionPage(p => Math.max(1, p - 1))}
+                        disabled={safeFeePage === 1}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Previous
+                      </button>
+                      <span className="font-mono text-slate-300">Page {safeFeePage} / {totalFeePages}</span>
+                      <button
+                        onClick={() => setFeeCollectionPage(p => Math.min(totalFeePages, p + 1))}
+                        disabled={safeFeePage === totalFeePages}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               </div>
             );
           })()}
@@ -3333,7 +3491,7 @@ export default function App() {
                         </tr>
                       </thead>
                       <tbody>
-                        {employees.map(emp => (
+                        {paginateList(employees, officeStaffPage, 15).paginatedItems.map(emp => (
                           <tr key={emp._id} className="border-b border-slate-900 hover:bg-slate-900/40">
                             <td className="py-3 px-2">
                               <div className="flex items-center gap-3">
@@ -3411,6 +3569,13 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
+                  <PaginationControls
+                    totalItems={employees.length}
+                    pageSize={15}
+                    {...paginateList(employees, officeStaffPage, 15)}
+                    onPageChange={setOfficeStaffPage}
+                    label="staff"
+                  />
                 </div>
 
                 {/* Center Expense Claims Console */}
@@ -3607,7 +3772,7 @@ export default function App() {
                             </button>
                           </div>
                         ) : (
-                          filteredList.map(exp => (
+                          paginateList(filteredList, officeExpensesPage, 20).paginatedItems.map(exp => (
                             <div key={exp._id} className="bg-slate-900/80 hover:bg-slate-900 p-4 rounded-xl border border-slate-800/80 flex flex-col sm:flex-row justify-between sm:items-center gap-4 text-xs transition-all duration-150">
                               <div className="space-y-1">
                                 <div className="flex items-center gap-2 flex-wrap">
@@ -3662,6 +3827,14 @@ export default function App() {
                           ))
                         )}
                       </div>
+                      <PaginationControls
+                        totalItems={filteredList.length}
+                        pageSize={20}
+                        {...paginateList(filteredList, officeExpensesPage, 20)}
+                        onPageChange={setOfficeExpensesPage}
+                        label="claims"
+                        className="mt-4"
+                      />
                     </div>
                   );
                 })()}
@@ -3721,8 +3894,9 @@ export default function App() {
                   <p className="text-slate-600 text-xs mt-1">Click "Add New Course" to get started.</p>
                 </div>
               ) : (
+                <>
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                  {courses.map((course) => {
+                  {paginateList(courses, coursesPage, 12).paginatedItems.map((course) => {
                     const enrolledCount = visibleStudents.filter(s => s.courseName === course.name).length;
                     return (
                       <div key={course._id} className="glass-panel rounded-2xl p-6 border border-slate-800 hover:border-slate-700 flex flex-col justify-between gap-4 transition-all hover:-translate-y-0.5">
@@ -3792,6 +3966,14 @@ export default function App() {
                   })}
 
                 </div>
+                <PaginationControls
+                  totalItems={courses.length}
+                  pageSize={12}
+                  {...paginateList(courses, coursesPage, 12)}
+                  onPageChange={setCoursesPage}
+                  label="courses"
+                />
+                </>
               )}
 
             </div>
@@ -3886,12 +4068,14 @@ export default function App() {
               </div>
 
               {/* Claims history for current employee */}
+              {(() => {
+                const myClaims = expenses.filter(exp => exp.employeeId?._id === currentUser._id);
+                const myClaimsPg = paginateList(myClaims, claimsPage, 20);
+                return (
               <div className="glass-panel p-6 rounded-2xl border border-slate-800">
                 <h3 className="text-sm font-bold text-white mb-4">Your Expense Reimbursement History</h3>
                 <div className="space-y-3">
-                  {expenses
-                    .filter(exp => exp.employeeId?._id === currentUser._id)
-                    .map(exp => (
+                  {myClaimsPg.paginatedItems.map(exp => (
                       <div key={exp._id} className="bg-slate-900/60 p-4 rounded-xl border border-slate-800/80 flex justify-between items-center text-xs">
                         <div>
                           <span className="font-semibold text-white">{exp.title}</span>
@@ -3913,7 +4097,17 @@ export default function App() {
                       </div>
                   ))}
                 </div>
+                <PaginationControls
+                  totalItems={myClaims.length}
+                  pageSize={20}
+                  {...myClaimsPg}
+                  onPageChange={setClaimsPage}
+                  label="claims"
+                  className="mt-4"
+                />
               </div>
+                );
+              })()}
 
             </div>
           )}

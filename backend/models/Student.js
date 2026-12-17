@@ -42,7 +42,15 @@ const studentSchema = new mongoose.Schema({
   qualification: { type: String, default: '' },
   profileImage: { type: String, default: null },
   idPhoto: { type: String, default: null },
-  sslcPhoto: { type: String, default: null }
+  sslcPhoto: { type: String, default: null },
+  payments: [{
+    amount: { type: Number, required: true },
+    date: { type: String, default: '' },
+    paymentMethod: { type: String, default: 'Cash' },
+    upiScreenshot: { type: String, default: null },
+    receiptNumber: { type: String, default: '' },
+    invoiceId: { type: mongoose.Schema.Types.Mixed, ref: 'Invoice', default: null }
+  }]
 }, { timestamps: true });
 
 const Student = mongoose.model('Student', studentSchema);

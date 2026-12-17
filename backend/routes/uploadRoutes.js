@@ -1,12 +1,13 @@
 import express from 'express';
 import cloudinary from '../config/cloudinary.js';
+import { protect } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 // @route   POST /api/upload
 // @desc    Upload image to Cloudinary and return CDN URL
-// @access  Public / Authenticated
-router.post('/', async (req, res) => {
+// @access  Authenticated
+router.post('/', protect, async (req, res) => {
   try {
     const { image, folder = 'springs_academy' } = req.body;
 
